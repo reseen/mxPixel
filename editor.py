@@ -4,7 +4,7 @@
     - 左侧文件列表（双列：文件名+创建时间，按时间倒序，右键菜单）
     - 右侧编辑区（工具栏 + 图像画板）
     - 工具模式切换（拖动 / 区域模糊 / 水印）
-    - 图像操作（马赛克、水印合成、保存/撤销/还原）
+    - 图像操作（马赛克、水印合成、去文字水印、保存/撤销/还原）
     - 自动保存（可配置）
 """
 
@@ -25,6 +25,7 @@ import cv2  # pylint: disable=import-error
 import numpy as np  # pylint: disable=unused-import
 
 from config import ConfigManager
+from unmark import remove_watermark  # pylint: disable=import-error
 from widgets.image_label import ImageLabel
 
 
@@ -72,6 +73,7 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.btn_drag = None            # type: ignore[assignment]
         self.btn_blur = None            # type: ignore[assignment]
         self.btn_watermark = None       # type: ignore[assignment]
+        self.btn_unmark = None          # type: ignore[assignment]
         self.slider = None              # type: ignore[assignment]
         self.slider_label = None        # type: ignore[assignment]
         self.btn_undo = None            # type: ignore[assignment]
@@ -206,6 +208,15 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
         layout = QHBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 10)
 
+        action_btn_style = (
+            "QPushButton { border: none; background-color: transparent; "
+            "padding: 0px; }"
+            "QPushButton:hover { background-color: #e8e8e8; "
+            "border-radius: 4px; }"
+            "QPushButton:pressed { background-color: #d0d0d0; "
+            "border-radius: 4px; }"
+        )
+
         self.tool_group = QButtonGroup()
         self.tool_group.setExclusive(True)
 
@@ -225,6 +236,11 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
         for btn in (self.btn_drag, self.btn_blur, self.btn_watermark):
             self.tool_group.addButton(btn)
             layout.addWidget(btn)
+
+        self.btn_unmark = self._create_action_button(
+            'unmark.png', "去文字水印 (Alt+4)", action_btn_style
+        )
+        layout.addWidget(self.btn_unmark)
 
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setMinimum(1)
@@ -247,14 +263,6 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
         layout.addWidget(self.slider_label)
         layout.addStretch()
 
-        action_btn_style = (
-            "QPushButton { border: none; background-color: transparent; "
-            "padding: 0px; }"
-            "QPushButton:hover { background-color: #e8e8e8; "
-            "border-radius: 4px; }"
-            "QPushButton:pressed { background-color: #d0d0d0; "
-            "border-radius: 4px; }"
-        )
         self.btn_undo = self._create_action_button(
             'undo.png', "撤销 (Ctrl+Z)", action_btn_style
         )
@@ -274,6 +282,7 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
         ):
             layout.addWidget(btn)
 
+        self.btn_unmark.clicked.connect(self.on_remove_watermark)
         self.btn_undo.clicked.connect(self.on_undo)
         self.btn_save.clicked.connect(self.on_save_image)
         self.btn_restore.clicked.connect(self.on_restore_image)
@@ -294,6 +303,7 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
                       self.btn_watermark.setChecked(True),
                       self.on_tool_changed(self.btn_watermark)
                   ])
+        QShortcut(QKeySequence("Alt+4"), self, self.on_remove_watermark)
         QShortcut(QKeySequence("Ctrl+Z"), self, self.on_undo)
         QShortcut(QKeySequence("Ctrl+S"), self, self.on_save_image)
         QShortcut(QKeySequence("Ctrl+R"), self, self.on_restore_image)
@@ -598,6 +608,19 @@ class ImageEditor(QMainWindow):  # pylint: disable=too-many-instance-attributes
                         x_idx:min(x_idx + pixel_size, x2 + 1)] = \
                         block.mean(axis=(0, 1)).astype(int)
 
+        self._update_display()
+
+    def on_remove_watermark(self):
+        """切换到拖动模式并去除当前图像中的斜向浅灰半透明文字水印"""
+        if not self.btn_drag.isChecked():
+            self.btn_drag.setChecked(True)
+            self.on_tool_changed(self.btn_drag)
+
+        if self.current_image is None:
+            return
+
+        self.history_stack.append(self.current_image.copy())
+        self.current_image = remove_watermark(self.current_image)
         self._update_display()
 
     # ========== 显示与缩放辅助 ==========
